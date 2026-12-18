@@ -19,7 +19,7 @@ jobs:
           gradle-version: '8.9'
       - name: Build Android debug APK
         run: |
-          gradle --no-daemon assembleDebug
+          gradle --no-daemon testDebugUnitTest assembleDebug
           cp build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/GamePulse.apk"
       - uses: actions/upload-artifact@v4
         with:
