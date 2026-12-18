@@ -3,8 +3,13 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+ <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
+ <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
  <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
- <application android:label="GamePulse Hub" android:theme="@android:style/Theme.Material.NoActionBar">
+ <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
+ <application android:label="GamePulse Meter" android:theme="@android:style/Theme.Material.NoActionBar">
+  <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
+  <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="dev.gamepulse.meter.shizuku" android:exported="true" android:enabled="true" android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
   <service android:name="dev.gamepulse.Hud" android:exported="false" android:foregroundServiceType="specialUse">
    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started movable gaming HUD with battery, memory and stopwatch tools"/>
   </service>

@@ -263,6 +263,33 @@ body{background:transparent;overflow:hidden;user-select:none;-webkit-tap-highlig
 button,.tile,.rw,.hdl{touch-action:manipulation}button:active,.tile:active{opacity:.68}
 .rw{gap:4px}.sg button{padding:0 9px}.trk{max-width:48%;height:12px}.trk i{border-radius:10px}
 small{font:500 12px Inter}.tile .v{overflow-wrap:anywhere}
+#stage{width:760px;height:462px;--size:1}
+.pnl{height:462px;width:738px}
+.hdl{top:191px;left:738px}
+.nav{width:166px;overflow:auto;padding:4px 0}
+.br{min-height:40px;font-size:21px}
+.ni{min-height:44px;padding:0 9px;font-size:calc(20px * var(--size));letter-spacing:.01em}
+.ni b{font-size:16px}
+.ct{padding:14px 17px;gap:10px}
+.h h2{font-size:calc(27px * var(--size));letter-spacing:.03em}
+.h span,.mode i,small,.v small{font-size:calc(15px * var(--size))}
+.k,.st{font-size:calc(17px * var(--size));letter-spacing:.03em}
+.v{font-size:calc(26px * var(--size))}
+.btn,.sg button,.rw{font-size:calc(17px * var(--size))}
+.rw{padding:6px 10px;flex-wrap:wrap}
+.sg{flex-wrap:wrap}
+.sg button{padding:0 8px}
+.tile{padding:10px 11px;min-width:0}
+.c4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+#notice{font-size:19px;background:#34252d}
+#connect{font-size:19px;min-height:49px}
+#tools{grid-template-columns:repeat(3,minmax(0,1fr))}
+#tools .tile{min-height:76px}
+input[type=range]{width:100%;height:35px;accent-color:#ff4959}
+.explain{font-size:calc(16px * var(--size));line-height:1.35;color:#c1c1ce}
+#stage .nav::-webkit-scrollbar{display:none}
 </style></head><body><div id="stage"><div class="pnl"><div class="nav"><div class="br"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 15 L15 15 L15 1 Z" fill="#FF3B4A"></path></svg>GAMEPULSE</div>
 <button class="ni on"><b>01</b>Monitor</button>
 <button class="ni"><b>02</b>Engine</button>
@@ -320,15 +347,15 @@ small{font:500 12px Inter}.tile .v{overflow-wrap:anywhere}
 <div class="rw">Privacy: local only<div class="tg on"></div></div></div><div class="g c2"><button class="btn">MANAGE PERMISSIONS</button><button class="btn">PRIVACY CONTROLS</button></div></div></div><div class="hdl">‹</div><div id="notice" hidden></div></div><script>const $=(q,e=document)=>e.querySelector(q), all=(q,e=document)=>Array.from(e.querySelectorAll(q))
 const stage=$('#stage'), pages=all('.ct'), nav=all('.ni'), templates=pages.map(e=>e.innerHTML)
 let current=0, preview=false, data={}, hideTimer, visual=0, strength=.6, filter=0, games=[], group=0
-const demo=document.createElement('button');demo.id='sample';$('.nav').append(demo)
+
 function resize(){
- let z=Math.min(innerWidth/732,innerHeight/560)
- Object.assign(stage.style,{transform:'scale('+z+')',left:(innerWidth-732*z)/2+'px',top:(innerHeight-560*z)/2+'px'})
+ let z=Math.min(innerWidth/760,innerHeight/462)
+ Object.assign(stage.style,{transform:'scale('+z+')',left:(innerWidth-760*z)/2+'px',top:(innerHeight-462*z)/2+'px'})
 }
 window.onresize=resize;resize()
 function hint(t){const e=$('#notice');e.hidden=false;e.textContent=t;clearTimeout(hideTimer);hideTimer=setTimeout(()=>e.hidden=true,2400)}
-function send(cmd){if(window.testBridge)window.testBridge(cmd);else location.href='gp://hub/'+cmd}
-function unavailable(){hint('Preview only · unavailable on this device or build')}
+function send(cmd){if(window.testBridge)window.testBridge(cmd);else Pulse.send(cmd)}
+function unavailable(){hint('This feature is unavailable in this build')}
 function select(items,i){items.forEach((e,j)=>e.classList.toggle('on',i===j))}
 function row(e){return e.querySelectorAll('button')}
 function choices(e,i,action){let buttons=Array.from(row(e)); select(buttons,i); buttons.forEach((b,j)=>b.onclick=()=>action(j))}
@@ -343,13 +370,35 @@ function metric(el,text,pct,warn){
  const b=$('.bar i',el);if(b)b.style.width=Math.min(100,Math.max(0,pct||0))+'%'
 }
 const value=(n,s='')=>n==null?'—':n+s
+function info(p,text){
+ const el=document.createElement('div');el.className='explain';el.textContent=text;p.appendChild(el);return el
+}
+function range(p,name,min,max,initial,command,allowed=true){
+ const box=document.createElement('div');box.className='tile'
+ const title=info(box,name);const slider=document.createElement('input')
+ slider.type='range';slider.min=min;slider.max=max;slider.value=initial;slider.disabled=!allowed
+ slider.oninput=()=>put(title,name+' · '+slider.value)
+ slider.onchange=()=>send(command+slider.value)
+ box.appendChild(slider);p.appendChild(box)
+}
+function sound(p,d){
+ range(p,'Media volume',0,d.maxSound,d.sound,'vol')
+ const controls=document.createElement('div');controls.className='g c2'
+ for(const k of ['minus','plus']){const b=document.createElement('button');b.className='btn';b.textContent=k==='minus'?'Volume −':'Volume +';b.onclick=()=>send(k);controls.appendChild(b)}
+ p.appendChild(controls)
+}
 function update(d){
  data=d
- if(preview)return
  const p=pages[current], tiles=all('.tile',p)
  if(current===0){
   put($('.h span',p),'Live · '+d.interval+' s sample')
-  const list=[[value(d.cpu,'%'),d.cpu,d.cpu<10&&d.cpu!=null],[value(d.gpu,'%'),d.gpu,d.gpu<10&&d.gpu!=null],[value(d.ram,'%'),d.ram,d.ram>=90],[value(d.temp,'°C'),d.temp*2,d.temp>=d.warn],[value(d.watts,' W'),d.watts*10],[value(d.hz,' Hz'),d.hz/1.2],[value(d.rx,' KiB/s'),d.rx/10],['—',0]]
+  const vs=all('.v',tiles[0]);put(vs[0],d.fps);put(vs[1],d.low);put(vs[2],value(d.ms,' ms'))
+  vs[0].style.color=d.fps==null?'#aaaabb':d.fps<30?'#ff4959':d.fps<50?'#ffbd65':'#82e4b4'
+  const series=d.fps==null?[]:d.trace
+  const scale=Math.max(60,...series)
+  $('polyline',p).setAttribute('points',series.map((v,i)=>[i*250/Math.max(1,series.length-1),68-v/scale*63].join(',')).join(' '))
+  put($('#connect'),d.enabled?d.meter+'  ·  Disconnect':'Connect FPS  ›')
+  const list=[[value(d.cpu,'%'),d.cpu,d.cpu<10&&d.cpu!=null],[value(d.gpu,'%'),d.gpu,d.gpu<10&&d.gpu!=null],[value(d.ram,'%'),d.ram,d.ram>=90],[value(d.temp,'°C'),d.temp*2,d.temp>=d.warn],[value(d.watts,' W'),d.watts*10],[value(d.hz,' Hz'),d.hz/1.2],[value(d.rx,' KiB/s'),d.rx/10],[value(d.battery,'%'),d.battery]]
   list.forEach((a,i)=>metric(tiles[i+1],...a))
  }
  if(current===2){
@@ -358,40 +407,53 @@ function update(d){
  }
  if(current===5)put($('.history',p),'HUD uptime · '+d.time)
  if(current===6){
-  const live=[['—',0],['—',0],[d.thermal>=3?'Severe':'Level '+d.thermal,d.thermal*16,d.thermal>=3],[value(d.ram,'%'),d.ram,d.ram>=90],[value(d.watts,' W'),d.watts*10],[value(d.rx,' KiB/s'),d.rx/10]]
+  const live=[[value(d.fps,' FPS'),d.fps],[value(d.ms,' ms'),d.ms*2],[d.thermal>=3?'Severe':'Level '+d.thermal,d.thermal*16,d.thermal>=3],[value(d.ram,'%'),d.ram,d.ram>=90],[value(d.watts,' W'),d.watts*10],[value(d.rx,' KiB/s'),d.rx/10]]
   live.forEach((a,i)=>metric(tiles[i],...a))
   put($('.v',tiles[6]),'HUD uptime '+d.time+' · Battery '+value(d.battery,'%')+' · Sampled peak '+value(d.peak,'°C'))
  }
 }
 function show(i){
- current=i; select(nav,i)
+ if(i!==current)send("tab"+i);current=i; select(nav,i)
  pages.forEach((p,j)=>p.hidden=i!==j)
  const p=pages[i];p.innerHTML=templates[i];p.scrollTop=0
- demo.textContent=preview?'DEMO • EXIT':'VIEW DEMO'
- if(preview)return
  const d=data, tiles=all('.tile',p), rows=all('.rw',p), btns=all('.btn',p), subtitle=$('.h span',p)
  if(i===0){
   all('.v',tiles[0]).forEach(e=>put(e,'—'))
-  $('svg',tiles[0]).outerHTML='<span style="width:250px;text-align:center;color:#aaaabc;font-size:13px">Game FPS unavailable</span>'
+  $('svg',tiles[0]).style.width='200px'
   put($('.k',tiles[1]),'CPU SPARE');put($('.k',tiles[2]),'GPU SPARE')
-  tiles[0].onclick=()=>hint('Game FPS unavailable. REFRESH is display Hz.')
+  const connect=document.createElement('button');connect.className='btn';connect.id='connect'
+  tiles[0].after(connect)
+  connect.onclick=()=>{
+   if(data.enabled)send('fps')
+   else if(!data.target)show(5)
+   else send('fps')
+  }
+  tiles[0].onclick=connect.onclick
+  info(p,'Optional FPS reader uses Shizuku access to read game presentation timestamps. Approve only if you trust this build. Display Hz is separate.')
+  put($('.k',tiles[8]),'BATTERY');tiles[8].classList.add('battery')
   for(const t of tiles.slice(1,3))t.onclick=()=>hint('Spare capacity reported by Android 16+ when supported')
  }else if(i===1){
   put(subtitle,'HUD workload');const modes=all('.mode',p)
   select(modes,d.mode);modes.forEach((e,j)=>{put($('i',e),['Reduced overhead','Balanced','Low polling'][j]);e.onclick=()=>send('mode'+j)})
-  rows.forEach((r,j)=>{const t=$('.tg',r);if(t)t.classList.toggle('on',j===1&&d.alerts);r.onclick=[unavailable,()=>send('alerts'),()=>send('display'),()=>send('display')][j]})
-  all('.sg button',p).forEach(b=>b.classList.toggle('on',+b.textContent===d.hz))
+  rows.forEach((r,j)=>{const t=$('.tg',r);if(t)t.classList.toggle('on',j===1&&d.alerts);r.onclick=[null,()=>send('alerts')][j]})
+  rows[0].remove();rows[2].remove();rows[3].remove();info(p,'Modes affect HUD polling. Game resolution and refresh rate stay under game and device control.')
   put($('.k',tiles[0]),'HUD PROFILE');put($('.v',tiles[0]),d.profile+' · '+d.interval+' s')
   btns[0].onclick=()=>show(6);btns[1].onclick=()=>show(7)
  }else if(i===2){
-  const actions=['watch','down','count','','','','dnd','display','display','volume','','pill']
+  const actions=['watch','down','count','','','','dnd','rotate','light','audio','','pill']
+  $('.g',p).id='tools'
   tiles.forEach((t,j)=>{
    t.classList.remove('on')
    if(j>=3)put($('.st',t),actions[j]?j===11?(d.pill?'ON':'OFF'):'OPEN':'N/A')
-   t.onclick=()=>actions[j]?send(actions[j]):unavailable()
+   if(!actions[j]){t.hidden=true;t.style.display='none';return}
+   t.onclick=()=>j===9?show(4):j===8?$('#brightness').scrollIntoView():send(actions[j])
+   if(j===6||j===7)put($('.st',t),j===6?(d.canDnd?d.quiet?'ON':'OFF':'NO ACCESS'):(d.canWrite?d.rotation?'ON':'OFF':'NO ACCESS'))
    if(j<3)t.oncontextmenu=ev=>{ev.preventDefault();send('reset'+j)}
   })
-  put(subtitle,'Hold timers or count to reset')
+  put(subtitle,'Hold to reset')
+  range(p,'Screen brightness',10,255,Math.round((d.brightness||0)*2.55),'light',d.canWrite);p.lastChild.id='brightness'
+  if(!d.canWrite)info(p,'Brightness and rotation require Modify system settings access. No redirect.')
+  if(!d.canDnd)info(p,'Block alerts needs Do Not Disturb access.')
  }else if(i===3){
   put(subtitle,'HUD only')
   function apply(){
@@ -403,10 +465,10 @@ function show(i){
   slider(rows[0],strength,v=>{strength=v;apply()})
   choices(rows[1],filter,j=>{filter=j;show(3)});apply()
  }else if(i===4){
-  put(subtitle,'Local clips · EQ preview')
-  choices(rows[0],0,j=>[1,4].includes(j)?unavailable():send('voice'+j))
-  rows.slice(1).forEach(r=>{r.onclick=unavailable;$('.tg',r)?.classList.remove('on')})
-  $('.eq',p).onclick=()=>send('audio')
+  put(subtitle,'Media')
+  while(p.children.length>1)p.lastChild.remove()
+  sound(p,d)
+  info(p,'Controls device media volume. Microphone effects and system EQ are unavailable.')
  }else if(i===5){
   const col=tiles[0].parentElement
   choices(rows[0],group,j=>{group=j;show(5)})
@@ -414,16 +476,16 @@ function show(i){
   const visible=games.filter(g=>!group||(group===1?g.star:g.last)).sort((a,b)=>group===2?b.last-a.last:0)
   for(const g of visible){
    let t=template.cloneNode(true);t.classList.toggle('on',g.star)
-   put($('.k',t),(g.star?'★ ':'☆ ')+g.title);put($('.v',t),'Launch  ›')
+   put($('.k',t),(g.star?'★ ':'☆ ')+g.title);put($('.v',t),d.target===g.pkg?'Selected':'Select for FPS')
    t.onclick=()=>send('game'+g.index);t.oncontextmenu=e=>{e.preventDefault();send('star'+g.index)}
    col.insertBefore(t,btns[0])
   }
   put(subtitle,'Hold a game to favourite')
-  put(btns[0],'OPEN LAUNCHER');btns[0].onclick=()=>send('home')
+  put(btns[0],'BACK TO MONITOR');btns[0].onclick=()=>show(0);if(!visible.length)info(col,'No games in this list')
   put($('.k',tiles[3]),'CURRENT SESSION');$('.v',tiles[3]).classList.add('history')
   put($('.k',tiles[4]),'HUD PROFILE');put($('.v',tiles[4]),d.profile)
  }else if(i===6){
-  put(subtitle,'Live · current session')
+  put(subtitle,'Live session');put($('.k',tiles[0]),'GAME FPS');put($('.k',tiles[1]),'FRAME TIME')
   put($('.k',tiles[6]),'CURRENT HUD SESSION');put($('.k',tiles[2]),'THERMAL STATUS')
   put($('.k',tiles[3]),'RAM USED');put($('.k',tiles[4]),'BATTERY POWER')
   put(btns[0],'VIEW MONITOR');btns[0].onclick=()=>show(0)
@@ -436,23 +498,25 @@ function show(i){
   choices(rows[5],d.anim,j=>send('anim'+j))
   rows[6].firstChild.nodeValue='Warn at '+d.warn+'°C'
   slider(rows[6],(d.warn-35)/15,v=>send('warn'+Math.round(35+v*15)))
-  choices(rows[7],1,unavailable)
+  rows[7].firstChild.nodeValue='Text size'
+  all('button',rows[7]).forEach((b,i)=>put(b,['M','L','XL'][i]))
+  choices(rows[7],d.text,j=>send('text'+j))
+  rows[7].parentElement.prepend(rows[7])
   choices(rows[8],[1,2,5].indexOf(d.interval),j=>send('mode'+[1,0,2][j]))
   rows[9].onclick=()=>hint('Local only · no internet permission')
-  btns[0].onclick=()=>send('permissions');btns[1].onclick=()=>send('privacy')
+  put(btns[0],'ACCESS STATUS');btns[0].onclick=()=>hint('Write settings: '+(d.canWrite?'Yes':'No')+' · DND: '+(d.canDnd?'Yes':'No'));btns[1].onclick=()=>send('privacy')
   let stop=document.createElement('button');stop.className='btn';stop.textContent='STOP HUD';stop.onclick=()=>send('stop');p.appendChild(stop)
  }
  update(d)
 }
 function init(d,list,tab){
  data=d;games=list
+ stage.style.setProperty('--size',[.92,1,1.12][d.text]||1)
  document.body.style.filter=['none','hue-rotate(185deg)','hue-rotate(270deg)'][d.theme]
  show(tab)
 }
-function change(d,list){init(d,list,current)}
-nav.forEach((b,i)=>b.onclick=()=>{show(i);send('tab'+i)})
+function change(d,list){const y=pages[current].scrollTop;init(d,list,current);pages[current].scrollTop=y}
+nav.forEach((b,i)=>b.onclick=()=>{show(i)})
 $('.hdl').onclick=()=>send('hide')
-demo.onclick=()=>{preview=!preview;send('demo'+Number(preview));show(current);if(preview)hint('Design preview · sample values only')}
 stage.style.visibility='hidden'
-function ready(d,list,tab){init(d,list,tab);stage.style.visibility='visible'}
-</script></body></html>
+function ready(d,list,tab){init(d,list,tab);stage.style.visibility='visible'}</script></body></html>

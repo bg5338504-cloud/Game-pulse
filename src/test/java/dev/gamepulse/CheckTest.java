@@ -31,4 +31,20 @@ public class CheckTest {
    org.junit.Assert.assertEquals(2000,Profile.PERFORMANCE.getInterval());
    org.junit.Assert.assertEquals(5000,Profile.SAVER.getInterval());
  }
+ @org.junit.Test public void gameFrames(){
+   for(int rate:new int[]{30,60,90,120}){
+     long[] times=new long[70];
+     for(int i=0;i<70;i++)times[i]=5000000000L-(69-i)*(1000000000L/rate);
+     FrameSample f=FramesKt.frames(times,5000000000L);
+     org.junit.Assert.assertEquals(rate,f.getFps());
+     org.junit.Assert.assertEquals(rate,f.getLow());
+     org.junit.Assert.assertNull(FramesKt.frames(times,7000000000L));
+   }
+ }
+ @org.junit.Test public void invalidFrames(){
+   long[] x=FramesKt.presentationTimes(java.util.Arrays.asList("16666667","1 9223372036854775807 0","1 0 0","1 222 0","bad","1 333 0"));
+   org.junit.Assert.assertArrayEquals(new long[]{222,333},x);
+   org.junit.Assert.assertNull(FramesKt.frames(x,500));
+   org.junit.Assert.assertNull(FramesKt.frames(new long[]{1,1,1,1,1},100));
+ }
 }

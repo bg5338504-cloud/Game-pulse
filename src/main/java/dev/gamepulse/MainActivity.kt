@@ -134,7 +134,7 @@ class MainActivity:Activity() {
             else if(pkg!=null) withoutHud(pkg)
             else note("HUD did not attach. Check overlay access.")
         }
-        runCatching { startForegroundService(Intent(this,Hud::class.java)) }
+        runCatching { startForegroundService(Intent(this,Hud::class.java).putExtra("game",pkg)) }
             .onSuccess { launchHandler.postDelayed({ check(30) },150) }
             .onFailure { check(0) }
     }
@@ -166,7 +166,7 @@ class MainActivity:Activity() {
         bar.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
         indicator=badge("",11f,muted)
         bar.addView(indicator)
-        bar.addView(badge("V 05",11f,Color.WHITE))
+        bar.addView(badge("V 06",11f,Color.WHITE))
         board=Board()
         body.addView(board,-1,dp(116))
         val controls=row()

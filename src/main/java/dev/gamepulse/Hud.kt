@@ -78,7 +78,7 @@ class Hud:Service() {
         val (w,h)=bounds()
         params.alpha=if(opened) .45f+.0055f*pref("opacity") else 1f
         params.gravity=Gravity.TOP or (if(right)Gravity.RIGHT else Gravity.LEFT)
-        params.width=if(opened) minOf(w-dp(12),((h-12)*732/560)) else dp(24)
+        params.width=if(opened) minOf(w-dp(12),((h-dp(12))*760/462)) else dp(24)
         params.height=if(opened) h-dp(12) else dp(50+pref("size")/2)
         params.x=if(opened)dp(6) else dp(3)
         params.y=if(opened)dp(6) else ((h-params.height)*position).toInt()
@@ -88,7 +88,7 @@ class Hud:Service() {
         val edge=FrameLayout(windowContext)
         val line=View(this).apply {
             background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(listOf(0xffff3b4a.toInt(),cyan,green)[pref("color")],listOf(0xffff7984.toInt(),cyan,green)[pref("color")])).apply {cornerRadius=dp(6).toFloat();setStroke(dp(1),dark)}
+                intArrayOf(listOf(0xffff3b4a.toInt(),cyan,green)[pref("color").coerceIn(0,2)],listOf(0xffff7984.toInt(),cyan,green)[pref("color").coerceIn(0,2)])).apply {cornerRadius=dp(6).toFloat();setStroke(dp(1),dark)}
         }
         edge.addView(line,FrameLayout.LayoutParams(dp(8),dp(40+pref("size")/2),Gravity.CENTER))
         edge.contentDescription="Pull inward to show GamePulse. Drag vertically to move."
@@ -120,18 +120,81 @@ class Hud:Service() {
         return edge
     }
     private var pill:TextView?=null
-    private var design=false
+    private val framesLink by lazy {FrameLink(this)}
+    private var target=""
+    private var sampleFrame:FrameSample?=null
+    private val samples=mutableListOf<Int>()
+    private var inFlight=false
+    private var lastStamp=0L
+    private var notice=""
+    
+    private fun meterMessage()=when {
+        target.isBlank()->"Choose a game in Library"
+        !framesLink.connected()->framesLink.message
+        sampleFrame==null->"Waiting for game frames"
+        else->"Presented FPS"
+    }
+    private val polling=Handler(Looper.getMainLooper())
+    private val poll=object:Runnable {
+        override fun run(){
+            if(!framesLink.enabled)return
+            framesLink.connect()
+            if(!inFlight && framesLink.connected() && target.isNotBlank()){
+                inFlight=true
+                val game=target
+                Handler(worker.looper).post{
+                    val f=framesLink.sample(game)
+                    polling.post{
+                        inFlight=false
+                        if(framesLink.enabled && target==game){
+                            sampleFrame=f
+                            if(f!=null && f.timestamp!=lastStamp){
+                                samples.add(f.fps)
+                                lastStamp=f.timestamp
+                                if(samples.size>45)samples.removeAt(0)
+                            }
+                            sync()
+                        }
+                    }
+                }
+            }
+            if(!framesLink.connected() || (sampleFrame?.let{System.nanoTime()-it.timestamp>2500000000L}==true)){
+                sampleFrame=null
+                sync()
+            }
+            polling.postDelayed(this,1000)
+        }
+    }
+    private fun choose(pkg:String) {
+        target=pkg
+        samples.clear()
+        sampleFrame=null
+        lastStamp=0
+    }
+    private val notification by lazy {getSystemService(NotificationManager::class.java)!!}
+    private fun dndGranted()=notification.isNotificationPolicyAccessGranted
+    private fun toggleDnd(){
+        if(!dndGranted()){notice="DND requires Android policy access. No settings opened.";return}
+        val filter=if(prefs.getBoolean("quiet",false))NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        runCatching { notification.setInterruptionFilter(filter);prefs.edit().putBoolean("quiet",filter!=NotificationManager.INTERRUPTION_FILTER_ALL).apply() }.onFailure{notice="Android denied DND access"}
+    }
+    private fun toggleRotation(){
+        if(!Settings.System.canWrite(this)){notice="Rotation requires Android write-settings access.";return}
+        val k=Settings.System.ACCELEROMETER_ROTATION
+        runCatching { Settings.System.putInt(contentResolver,k,1-Settings.System.getInt(contentResolver,k,1)) }.onFailure{notice="Rotation unavailable"}
+    }
+
     private fun removePill(){
         pill?.let { runCatching{wm.removeView(it)} }
         pill=null
     }
     private fun showPill(){
         removePill()
-        if(!opened || !prefs.getBoolean("pill",true) || bounds().first-params.width<dp(155))return
+        if((!opened && !framesLink.enabled) || !prefs.getBoolean("pill",true) || bounds().first-params.width<dp(155))return
         val chip=TextView(windowContext).apply{
             setTextColor(white)
             typeface=Typeface.DEFAULT_BOLD
-            textSize=10f
+            textSize=13f
             setPadding(dp(12),dp(5),dp(12),dp(5))
             background=shape(0xee0e0e12.toInt(),24).apply {setStroke(dp(1),0xff2a2a33.toInt())}
         }
@@ -147,8 +210,8 @@ class Hud:Service() {
         updatePill()
     }
     private fun updatePill(){
-        val s=if(design)"<b>118</b> FPS　<b>34</b>°C　<b>24</b> ms" else
-            "<b>—</b> FPS　<b>${temp?:"—"}</b>°C　<b>—</b> ms"
+        val f=sampleFrame
+        val s="<b>${f?.fps?:"—"}</b> FPS　<b>${f?.ms?:"—"}</b> ms"
         pill?.text=android.text.Html.fromHtml(s.replace("<b>","<font color='#FF3B4A'>").replace("</b>","</font>"),0)
     }
     private var web:WebView?=null
@@ -167,7 +230,7 @@ class Hud:Service() {
     private fun list():JSONArray {
         val arr=JSONArray()
         games.forEachIndexed { i,(title,pkg)->
-            arr.put(JSONObject().put("title",title).put("index",i)
+            arr.put(JSONObject().put("title",title).put("pkg",pkg).put("index",i)
                 .put("last",prefs.getLong("last$pkg",0L)).put("star",prefs.getBoolean("star$pkg",false)))
         }
         return arr
@@ -189,6 +252,14 @@ class Hud:Service() {
             .put("brightness",brightness.takeIf{it in 0..255}?.let{it*100/255})
             .put("vol",audio.getStreamVolume(3)*100/maxOf(1,audio.getStreamMaxVolume(3)))
         for(k in listOf("size","color","opacity","theme","anim","warn"))o.put(k,pref(k))
+        val f=sampleFrame
+        o.put("fps",f?.fps).put("low",f?.low).put("ms",f?.ms).put("trace",JSONArray(samples))
+            .put("meter",meterMessage()).put("enabled",framesLink.enabled).put("target",target)
+            .put("sound",audio.getStreamVolume(3)).put("maxSound",audio.getStreamMaxVolume(3))
+            .put("quiet",prefs.getBoolean("quiet",false)).put("canDnd",dndGranted())
+            .put("canWrite",Settings.System.canWrite(this))
+            .put("rotation",Settings.System.getInt(contentResolver,Settings.System.ACCELEROMETER_ROTATION,1)==0)
+            .put("text",prefs.getInt("text",1))
         return o.put("pill",prefs.getBoolean("pill",true))
     }
     private fun sync(full:Boolean=false) {
@@ -199,19 +270,23 @@ class Hud:Service() {
         val now=SystemClock.elapsedRealtime()
         val n=s.takeLastWhile{it.isDigit()}.toIntOrNull()?:0
         when(s) {
-            "demo0","demo1"->{design=n==1;updatePill();return}
+            "fps"->{
+                if(framesLink.enabled){
+                    framesLink.close()
+                    polling.removeCallbacks(poll)
+                    choose(target)
+                } else {
+                    framesLink.request()
+                    poll.run()
+                }
+            }
+            "dnd"->toggleDnd()
+            "rotate"->toggleRotation()
+            "minus","plus"->runCatching{audio.adjustStreamVolume(3,if(s=="plus")1 else -1,0)}.onFailure{notice="Volume unavailable"}
+
             "pill"->{prefs.edit().putBoolean("pill",!prefs.getBoolean("pill",true)).apply();showPill()}
             "hide" -> return render(false)
             "stop" -> return stopSelf()
-            "home" -> return jump(Intent(this,MainActivity::class.java))
-            "voice0","voice2","voice3" -> return jump(Intent(this,MainActivity::class.java)
-                .putExtra("voice",true).putExtra("pitch",when(n){2->0.75f;3->1.35f;else->1f}))
-            "display"->return jump(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-            "audio"->return jump(Intent(Settings.ACTION_SOUND_SETTINGS))
-            "dnd"->return jump(Intent("android.settings.ZEN_MODE_SETTINGS"))
-            "permissions"->return jump(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:$packageName")))
-            "privacy"->return note("Local only • No Internet or microphone access")
-            "volume"->audio.adjustStreamVolume(3,0,AudioManager.FLAG_SHOW_UI)
             "watch"->if(started==null)started=now else {saved=elapsed();started=null}
             "count"->counter++
             "reset0"->{started=null;saved=0}
@@ -237,10 +312,19 @@ class Hud:Service() {
                         val pkg=games.getOrNull(n)?.second?:return
                         if(k=="star")prefs.edit().putBoolean("star$pkg",!prefs.getBoolean("star$pkg",false)).apply()
                         else {
+                            choose(pkg)
                             prefs.edit().putLong("last$pkg",System.currentTimeMillis()).apply()
-                            return packageManager.getLaunchIntentForPackage(pkg)?.let{jump(it)}?:note("Unavailable")
+                            notice="FPS target selected"
                         }
                     }
+                    "vol"->runCatching{audio.setStreamVolume(3,n.coerceIn(0,audio.getStreamMaxVolume(3)),0)}.onFailure{notice="Volume unavailable"}
+                    "light"->{
+                        if(Settings.System.canWrite(this)) runCatching {
+                            Settings.System.putInt(contentResolver,Settings.System.SCREEN_BRIGHTNESS,n.coerceIn(10,255))
+                        }.onFailure{notice="Brightness unavailable"}
+                        else notice="Brightness requires Android write-settings access."
+                    }
+                    "text"->prefs.edit().putInt("text",n.coerceIn(0,2)).apply()
                     "size","opacity","color","anim","theme","warn"->{
                         prefs.edit().putInt(k,n.coerceIn(0,100)).apply()
                         if(k=="opacity")place()
@@ -249,20 +333,24 @@ class Hud:Service() {
             }
         }
         sync(true)
+        if(notice.isNotEmpty()){
+            web?.evaluateJavascript("hint(${JSONObject.quote(notice)})",null)
+            notice=""
+        }
     }
     @SuppressLint("SetJavaScriptEnabled")
     private fun render(show:Boolean) {
         opened=show
         generation++
         main.removeCallbacksAndMessages(null)
-        design=false
+
         removePill()
         root.removeAllViews()
         ready=false
         web?.destroy()
         web=null
         place()
-        if(!show){root.addView(handle(),-1,-1);return}
+        if(!show){root.addView(handle(),-1,-1);showPill();return}
         cpu=null;gpu=null;lastBytes=-1L
         val view=runCatching{WebView(windowContext)}.getOrElse {
             note("Android System WebView unavailable")
@@ -280,15 +368,15 @@ class Hud:Service() {
             }
             isVerticalScrollBarEnabled=false
             isHorizontalScrollBarEnabled=false
-            webViewClient=object:WebViewClient(){
-                override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest):Boolean {
-                    val uri=r.url
-                    if(r.isForMainFrame && uri.scheme=="gp" && uri.host=="hub"){
-                        val cmd=uri.lastPathSegment.orEmpty()
-                        main.post{if(web===v)command(cmd)}
+            addJavascriptInterface(object {
+                @JavascriptInterface fun send(cmd:String) {
+                    if(cmd.matches(Regex("[a-z]{2,14}[0-9]{0,4}"))) main.post {
+                        if(web===view && ready) runCatching{command(cmd)}.onFailure{note("Control unavailable")}
                     }
-                    return true
                 }
+            },"Pulse")
+            webViewClient=object:WebViewClient(){
+                override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest)=true
                 override fun onPageFinished(v:WebView,url:String){
                     if(web!==v)return
                     ready=true
@@ -312,11 +400,6 @@ class Hud:Service() {
             if(tab==2||tab==5)sync()
             main.postDelayed(this,1000)
         }
-    }
-    private fun jump(intent:Intent) {
-        render(false)
-        runCatching {startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
-            .onFailure {note("Shortcut unavailable on this phone")}
     }
     private fun sample(token:Int) {
         if(token!=generation || !opened) return
@@ -361,6 +444,7 @@ class Hud:Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        intent?.getStringExtra("game")?.let{choose(it)}
         if(::root.isInitialized) {render(false);return START_NOT_STICKY}
         val channel="monitor"
         getSystemService(NotificationManager::class.java)!!.createNotificationChannel(
@@ -397,6 +481,8 @@ class Hud:Service() {
         return START_NOT_STICKY
     }
     override fun onDestroy() {
+        framesLink.close()
+        polling.removeCallbacksAndMessages(null)
         generation++
         opened=false
         attached=false
