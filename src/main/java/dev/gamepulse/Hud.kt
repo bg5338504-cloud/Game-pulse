@@ -12,6 +12,30 @@ import android.widget.*
 import kotlin.math.abs
 
 class Hud : Service() {
+    companion object {
+        var attached=false
+            private set
+    }
+    private lateinit var tools:LinearLayout
+    private var expanded=false
+    private var summary=""
+    private fun expand(show:Boolean) {
+        expanded=show
+        tools.visibility=if(show) View.VISIBLE else View.GONE
+        handle.minWidth=dp(if(show) 224 else 44)
+        handle.text=if(show) summary else "GP ›"
+        if(show) {
+            tools.alpha=0f
+            tools.translationX=-dp(10).toFloat()
+            tools.animate().alpha(1f).translationX(0f).setDuration(160).start()
+        }
+    }
+    private fun reveal() {
+        params.x=dp(12)
+        params.y=dp(52)
+        expand(true)
+        if(root.isAttachedToWindow) wm.updateViewLayout(root,params)
+    }
     private val wm by lazy { getSystemService(WindowManager::class.java)!! }
     private val handler = Handler(Looper.getMainLooper())
     private val params = WindowManager.LayoutParams(-2,-2,
@@ -37,7 +61,8 @@ class Hud : Service() {
         val t = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Int.MIN_VALUE)
             ?.takeUnless { it==Int.MIN_VALUE }?.div(10)
-        handle.text = "GP   •   RAM $ram%    ${t ?: "—"}°C   ≡"
+        summary = "GP   •   RAM $ram%    ${t ?: "—"}°C   ≡"
+        handle.text=if(expanded) summary else "GP ›"
         handle.setTextColor(when {
             ram>=90 || (t?:0)>=45 -> 0xffff6269.toInt()
             ram>=75 || (t?:0)>=40 -> 0xffffc257.toInt()
@@ -53,7 +78,7 @@ class Hud : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (::root.isInitialized) return START_NOT_STICKY
+        if (::root.isInitialized) { reveal(); return START_NOT_STICKY }
         val channel = "monitor"
         getSystemService(NotificationManager::class.java)!!.createNotificationChannel(
             NotificationChannel(channel,"Gaming HUD",NotificationManager.IMPORTANCE_LOW))
@@ -64,7 +89,7 @@ class Hud : Service() {
             .setContentText("Tap to stop monitoring").setContentIntent(stop).setOngoing(true).build())
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(0xf0131920.toInt()); cornerRadius=dp(16).toFloat() }
+            background = GradientDrawable().apply { setColor(0xf8111721.toInt()); cornerRadius=dp(16).toFloat(); setStroke(dp(1),green) }
             setPadding(dp(6),0,dp(6),dp(4))
         }
         handle = TextView(this).apply {
@@ -74,15 +99,18 @@ class Hud : Service() {
             minWidth=dp(200)
         }
         root.addView(handle)
-        val tools = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
+        tools = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
         root.addView(tools)
         fun row() = LinearLayout(this).also { tools.addView(it) }
         fun LinearLayout.key(label:String, act:(Button)->Unit) = Button(this@Hud).also { b ->
             b.text=label
+            b.setTextColor(if(label=="Stop HUD") 0xffff8888.toInt() else green)
+            b.setPadding(0,0,0,0)
+            b.background=GradientDrawable().apply { setColor(0xff242e3b.toInt()); cornerRadius=dp(10).toFloat() }
             b.isAllCaps=false
             b.textSize=13f
             b.setOnClickListener { act(b) }
-            addView(b,LinearLayout.LayoutParams(0,dp(48),1f))
+            addView(b,LinearLayout.LayoutParams(0,dp(42),1f).apply {setMargins(dp(2),dp(2),dp(2),dp(2))})
         }
         clock = row().key("00:00  Start") {
             if(started==null) started=SystemClock.elapsedRealtime()
@@ -101,9 +129,11 @@ class Hud : Service() {
         }
         audio.key("Vol −") { volume(-1) }
         audio.key("Vol +") { volume(1) }
-        row().key("Stop HUD") { stopSelf() }
+        val end=row()
+        end.key("Minimize") { expand(false) }
+        end.key("Stop HUD") { stopSelf() }
         handle.setOnClickListener {
-            tools.visibility=if(tools.visibility==View.VISIBLE) View.GONE else View.VISIBLE
+            expand(!expanded)
         }
         var x=0f; var y=0f; var left=0; var top=0; var dragged=false
         handle.setOnTouchListener { view,event ->
@@ -121,10 +151,22 @@ class Hud : Service() {
                         wm.updateViewLayout(root,params)
                     }
                 }
-                MotionEvent.ACTION_UP -> if(!dragged) view.performClick()
+                MotionEvent.ACTION_UP -> {
+                    if(!dragged) view.performClick()
+                    else if(!expanded && event.rawX-x>dp(50) && abs(event.rawY-y)<dp(25)) {
+                        params.x=left
+                        wm.updateViewLayout(root,params)
+                        expand(true)
+                    }
+                }
             }
             true
         }
+        root.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) { attached=true }
+            override fun onViewDetachedFromWindow(v:View) { attached=false }
+        })
+        reveal()
         runCatching { wm.addView(root,params) }.onSuccess { refresh() }.onFailure {
             Toast.makeText(this,"Could not open HUD",Toast.LENGTH_SHORT).show()
             stopSelf()
@@ -132,6 +174,7 @@ class Hud : Service() {
         return START_NOT_STICKY
     }
     override fun onDestroy() {
+        attached=false
         handler.removeCallbacksAndMessages(null)
         if(::root.isInitialized && root.isAttachedToWindow) wm.removeView(root)
         super.onDestroy()

@@ -30,6 +30,7 @@ class MainActivity:Activity() {
     private var demo=false
     private val history=mutableListOf<Int>()
     private var temperature:Int?=null
+    private var battery:Int?=null
     private var thermal=0
     private var traffic:Long?=null
     private var lastBytes=-1L
@@ -57,13 +58,85 @@ class MainActivity:Activity() {
     private fun LinearLayout.key(title:String,action:(Button)->Unit) {
         val b=Button(this@MainActivity)
         b.text=title; b.textSize=13f; b.isAllCaps=false
-        b.setTextColor(lime)
-        b.background=GradientDrawable().apply { setColor(panel); cornerRadius=dp(12).toFloat() }
+        b.setTextColor(if(title.startsWith("▶"))base else Color.WHITE)
+        b.background=GradientDrawable().apply { setColor(if(title.startsWith("▶")) lime else panel); cornerRadius=dp(12).toFloat() }
         b.setPadding(dp(14),0,dp(14),0)
         b.setOnClickListener { action(b) }
         addView(b,LinearLayout.LayoutParams(-2,dp(44)).apply {
             setMargins(dp(3),dp(3),dp(3),dp(3))
         })
+    }
+    private val launchHandler=Handler(Looper.getMainLooper())
+    private var pending:String?=null
+    private var awaiting=false
+    private var opening=false
+    private lateinit var indicator:TextView
+    private fun updateIndicator() {
+        indicator.text=when {
+            Hud.attached -> "●  HUD ACTIVE"
+            opening -> "OPENING HUD"
+            !Settings.canDrawOverlays(this) -> "HUD PERMISSION"
+            else -> "○  HUD READY"
+        }
+        indicator.setTextColor(if(Hud.attached) lime else muted)
+    }
+    override fun onResume() {
+        super.onResume()
+        updateIndicator()
+        if(awaiting) {
+            awaiting=false
+            val pkg=pending
+            pending=null
+            if(Settings.canDrawOverlays(this)) launch(pkg)
+            else if(pkg!=null) withoutHud(pkg)
+            else note("Overlay permission is off")
+        }
+    }
+    override fun onPause() {
+        launchHandler.removeCallbacksAndMessages(null)
+        opening=false
+        super.onPause()
+    }
+    private fun play(pkg:String) {
+        packageManager.getLaunchIntentForPackage(pkg)?.let { open(it) } ?: note("Game unavailable")
+    }
+    private fun withoutHud(pkg:String) {
+        AlertDialog.Builder(this).setTitle("HUD unavailable")
+            .setMessage("GamePulse couldn't attach the overlay. Open the game without it?")
+            .setNegativeButton("Cancel",null).setPositiveButton("Open game") { _,_->play(pkg) }.show()
+    }
+    private fun launch(pkg:String?) {
+        if(opening) return
+        if(!Settings.canDrawOverlays(this)) {
+            AlertDialog.Builder(this).setTitle("Show GamePulse over games?")
+                .setMessage("Select GamePulse in Display over other apps and allow access. Return here to continue. The HUD stays on screen until you stop it.")
+                .setPositiveButton("Open settings") { _,_ ->
+                    pending=pkg
+                    awaiting=true
+                    runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                        .onFailure { awaiting=false; note("Open Display over other apps in Settings") }
+                }.setNegativeButton("Cancel",null).apply {
+                    if(pkg!=null) setNeutralButton("Play without HUD") { _,_->play(pkg) }
+                }.show()
+            return
+        }
+        opening=true
+        updateIndicator()
+        fun check(remaining:Int) {
+            if(!opening) return
+            if(!Hud.attached && remaining>0) {
+                launchHandler.postDelayed({check(remaining-1)},100)
+                return
+            }
+            opening=false
+            updateIndicator()
+            if(Hud.attached) { if(pkg!=null) play(pkg) }
+            else if(pkg!=null) withoutHud(pkg)
+            else note("HUD did not attach. Check overlay access.")
+        }
+        runCatching { startForegroundService(Intent(this,Hud::class.java)) }
+            .onSuccess { launchHandler.postDelayed({ check(30) },150) }
+            .onFailure { check(0) }
     }
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
@@ -74,37 +147,47 @@ class MainActivity:Activity() {
             setPadding(dp(10),dp(4),dp(10),dp(24))
         }
         scroll.addView(body)
+        window.setDecorFitsSystemWindows(false)
+        scroll.setOnApplyWindowInsetsListener { v, ins ->
+            val bars=ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            v.setPadding(bars.left,bars.top,bars.right,bars.bottom)
+            ins
+        }
         setContentView(scroll)
-        val heading=label("GAMEPULSE    /    DEVICE",17f,lime)
-        heading.letterSpacing=0.12f
-        heading.setTypeface(Typeface.DEFAULT_BOLD)
+        scroll.requestApplyInsets()
+        val bar=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        body.addView(bar)
+        fun badge(title:String,size:Float,tint:Int)=TextView(this).apply {
+            text=title; textSize=size; setTextColor(tint)
+            setTypeface(Typeface.DEFAULT_BOLD,Typeface.BOLD_ITALIC)
+            setPadding(dp(9),dp(4),dp(9),dp(4))
+        }
+        val heading=badge("◢  GAMEPULSE",21f,lime)
+        bar.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+        indicator=badge("",11f,muted)
+        bar.addView(indicator)
+        bar.addView(badge("V 03",11f,Color.WHITE))
         board=Board()
-        body.addView(board,-1,dp(196))
-        val hud=Intent(this,Hud::class.java)
-        row().apply {
-            key("Start HUD") {
-                if(!Settings.canDrawOverlays(this@MainActivity)) {
-                    note("Allow display over other apps, then tap Start HUD again")
-                    open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))
-                } else runCatching { startForegroundService(hud) }.onFailure { note("HUD unavailable") }
+        body.addView(board,-1,dp(116))
+        val controls=row()
+        controls.apply {
+            key("▶  Open HUD") { launch(null) }
+            key("Stop HUD") {
+                opening=false
+                stopService(Intent(this@MainActivity,Hud::class.java))
             }
-            key("Stop HUD") { stopService(hud) }
-            key("Test high load") {
+            key("Toolbox  ↓") { scroll.smoothScrollTo(0,body.height) }
+            key("Test gauges") {
                 demo=!demo
-                it.text=if(demo)"Exit demo" else "Test high load"
-                heading.text=if(demo)"GAMEPULSE    /    SIMULATED DATA" else "GAMEPULSE    /    DEVICE"
+                it.text=if(demo)"Exit demo" else "Test gauges"
+                heading.text=if(demo)"◢  SIMULATED" else "◢  GAMEPULSE"
                 heading.setTextColor(if(demo)gold else lime)
                 history.clear()
                 handler.removeCallbacksAndMessages(null)
                 sample()
             }
-            key("Display") { open(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
-            key("Audio") { open(Intent(Settings.ACTION_SOUND_SETTINGS)) }
-            key("Network") { open(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)) }
-            key("DND") { open(Intent("android.settings.ZEN_MODE_SETTINGS")) }
         }
-        label("Tap the HUD for timer, counter and volume • Drag to move • N/A means no sensor data")
-        label("GAME LIBRARY",14f,lime)
+        label("01    /    PLAY WITH HUD",12f,lime).letterSpacing=0.14f
         val games=row()
         Thread {
             val apps=packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN)
@@ -117,11 +200,37 @@ class MainActivity:Activity() {
                 if(apps.isEmpty()) games.addView(TextView(this).apply {
                     text="No apps identified as games by Android"; setTextColor(muted)
                 })
-                for((name,pkg) in apps) games.key(name) {
-                    packageManager.getLaunchIntentForPackage(pkg)?.let { open(it) } ?: note("Game unavailable")
+                for((index,entry) in apps.withIndex()) {
+                    val (name,pkg)=entry
+                    val card=LinearLayout(this).apply {
+                        gravity=Gravity.CENTER_VERTICAL
+                        setPadding(dp(10),0,dp(8),0)
+                        background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(listOf(0xff28453a,0xff30325a,0xff443144,0xff214252)[index%4].toInt(),panel))
+                            .apply { cornerRadius=dp(14).toFloat();setStroke(dp(1),0x304f7280) }
+                        setOnClickListener { launch(pkg) }
+                        setOnLongClickListener { play(pkg); true }
+                    }
+                    val icon=ImageView(this)
+                    runCatching { icon.setImageDrawable(packageManager.getApplicationIcon(pkg)) }
+                    card.addView(icon,dp(43),dp(43))
+                    val text=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+                    text.addView(badge(name,14f,Color.WHITE).apply { isSingleLine=true; ellipsize=android.text.TextUtils.TruncateAt.END })
+                    text.addView(badge("PLAY   ›",10f,lime))
+                    card.addView(text,LinearLayout.LayoutParams(0,-2,1f))
+                    games.addView(card,LinearLayout.LayoutParams(dp(190),dp(72)).apply { setMargins(dp(4),0,dp(4),0) })
                 }
             }
         }.start()
+        label("Tap to play with HUD  •  Hold to launch without it  •  Drag GP to move it")
+        label("02    /    QUICK SETTINGS",12f,lime).letterSpacing=0.14f
+        row().apply {
+            key("Display") { open(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+            key("Audio") { open(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+            key("Network") { open(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)) }
+            key("DND") { open(Intent("android.settings.ZEN_MODE_SETTINGS")) }
+            key("↑  Home") { scroll.smoothScrollTo(0,0) }
+        }
         label("VOICE FX    /    LOCAL AUDIO ONLY",14f,lime)
         row().apply {
             key("Choose audio") {
@@ -167,6 +276,8 @@ class MainActivity:Activity() {
         super.onStop()
     }
     private fun sample() {
+        updateIndicator()
+        battery=getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
         val mem=ActivityManager.MemoryInfo()
         getSystemService(ActivityManager::class.java)!!.getMemoryInfo(mem)
         history.add(if(demo)(90..98).random() else (100-mem.availMem*100/mem.totalMem).toInt())
@@ -184,49 +295,74 @@ class MainActivity:Activity() {
     private inner class Board:View(this@MainActivity) {
         val ink=Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c:Canvas) {
-            val w=width.toFloat()
-            val cell=w/5
             val d=resources.displayMetrics.density
-            fun text(s:String,x:Float,y:Float,size:Float,color:Int) {
+            val w=width/d
+            c.scale(d,d)
+            val hero=w*.45f
+            ink.shader=LinearGradient(0f,0f,hero,116f,0xff233849.toInt(),0xff122228.toInt(),Shader.TileMode.CLAMP)
+            ink.style=Paint.Style.FILL
+            c.drawRoundRect(4f,3f,hero-3,111f,14f,14f,ink)
+            ink.shader=null
+            fun text(s:String,x:Float,y:Float,size:Float,color:Int,center:Boolean=false) {
                 ink.style=Paint.Style.FILL
                 ink.color=color
-                ink.textSize=size*d
-                ink.textAlign=Paint.Align.CENTER
-                c.drawText(s,x,y*d,ink)
+                ink.textSize=size
+                ink.typeface=Typeface.DEFAULT_BOLD
+                ink.textAlign=if(center) Paint.Align.CENTER else Paint.Align.LEFT
+                c.drawText(s,x,y,ink)
             }
-            val values=listOf(if(demo)96 else null,if(demo)24 else null,if(demo)98 else null,history.lastOrNull(),temperature)
-            val names=listOf("CPU","FPS","GPU","RAM","BATTERY")
+            for(i in 0..4) {
+                ink.strokeWidth=5f
+                ink.color=0x253fedb4
+                c.drawLine(hero-66+i*11,37f,hero-49+i*11,10f,ink)
+            }
+            text(if(demo)"DEMO   /   RAM" else "DEVICE   /   RAM",18f,22f,10f,muted)
+            val ram=history.lastOrNull()
             val colors=listOf(muted,lime,gold,red)
-            val levels=listOf("N/A","Normal","Elevated","High")
+            val tint=colors[status(ram,75,90)]
+            text("${ram ?: "—"}%",17f,57f,31f,tint)
+            text("↓  ${traffic ?: "—"} KiB/s",99f,54f,11f,muted)
+            for(i in 0..2) {
+                ink.strokeWidth=1f
+                ink.color=0x2254b5dd
+                c.drawLine(18f,69f+i*15,hero-18,69f+i*15,ink)
+            }
+            ink.strokeWidth=2f
+            ink.color=tint
+            for(i in 1 until history.size) {
+                val step=(hero-36)/maxOf(1,history.size-1)
+                c.drawLine(18+(i-1)*step,100-history[i-1]*.34f,18+i*step,100-history[i]*.34f,ink)
+            }
+            val cell=(w-hero)/3
+            val values=if(demo) listOf(96,24,98) else listOf(temperature,battery,thermal)
+            val names=if(demo) listOf("CPU","FPS","GPU") else listOf("BATTERY °C","CHARGE","THERMAL")
             for(i in values.indices) {
                 val n=values[i]
-                val level=status(n,listOf(70,50,80,75,40)[i],listOf(90,30,95,90,45)[i],i==1)
-                val x=(i+0.5f)*cell
-                val r=minOf(cell*0.36f,39*d)
-                ink.color=panel
+                val x=hero+(i+.5f)*cell
+                val level=if(demo) status(n,listOf(70,50,80)[i],listOf(90,30,95)[i],i==1)
+                    else when(i) { 0->status(n,40,45);1->status(n,25,10,true);else->status(n,2,3) }
+                val max=if(demo) listOf(100,120,100)[i] else listOf(60,100,6)[i]
+                val r=minOf(cell*.38f,33f)
                 ink.style=Paint.Style.FILL
-                c.drawRoundRect(i*cell+3*d,0f,(i+1)*cell-3*d,118*d,12*d,12*d,ink)
+                ink.color=panel
+                c.drawRoundRect(x-cell/2+3,3f,x+cell/2-3,111f,14f,14f,ink)
                 ink.style=Paint.Style.STROKE
-                ink.strokeWidth=5*d
+                ink.strokeWidth=4f
                 ink.strokeCap=Paint.Cap.ROUND
-                val rect=RectF(x-r,65*d-r,x+r,65*d+r)
+                val rect=RectF(x-r,62-r,x+r,62+r)
                 ink.color=0xff323b46.toInt()
                 c.drawArc(rect,135f,270f,false,ink)
                 ink.color=colors[level]
-                if(n!=null) c.drawArc(rect,135f,270f*(n.toFloat()/listOf(100,120,100,100,60)[i]).coerceIn(0f,1f),false,ink)
-                text(names[i],x,17f,11f,muted)
-                text(if(n==null)"—" else "$n"+listOf("%","","%","%","°C")[i],x,71f,18f,colors[level])
-                text(if(i==1 && level==3)"Low" else levels[level],x,108f,11f,colors[level])
-            }
-            text("RAM   /   60 samples",w*0.17f,139f,11f,muted)
-            text("Thermal   "+listOf("Normal","Light","Moderate","Severe","Critical","Emergency","Shutdown").getOrElse(thermal){"N/A"},
-                w*0.5f,139f,11f,if(thermal>=3)red else muted)
-            text("RX   ${traffic ?: "—"} KiB/s",w*0.82f,139f,11f,muted)
-            ink.strokeWidth=2*d
-            for(i in 1 until history.size) {
-                ink.color=colors[status(history[i],75,90)]
-                c.drawLine(w*(59-history.size+i)/59,(194-history[i-1]*0.47f)*d,
-                    w*(60-history.size+i)/59,(194-history[i]*0.47f)*d,ink)
+                if(n!=null) c.drawArc(rect,135f,270f*(n.toFloat()/max).coerceIn(0f,1f),false,ink)
+                text(names[i],x,19f,10f,muted,true)
+                val suffix=if(demo) listOf("%","","%")[i] else listOf("°","%","/6")[i]
+                text(if(n==null)"—" else "$n$suffix",x,68f,17f,colors[level],true)
+                val desc=when {
+                    !demo && i==2 -> listOf("Normal","Light","Moderate","Severe","Critical","Emergency","Shutdown").getOrElse(thermal){"N/A"}
+                    i==1 && level==3 -> "Low"
+                    else -> listOf("N/A","Normal","Watch","High")[level]
+                }
+                text(desc,x,101f,10f,colors[level],true)
             }
         }
     }
