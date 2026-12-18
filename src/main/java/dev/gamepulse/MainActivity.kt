@@ -12,7 +12,7 @@ import android.provider.Settings
 import android.view.*
 import android.widget.*
 
-private val lime=0xffb5f54b.toInt()
+private val lime=0xffff5361.toInt()
 private val red=0xffff6269.toInt()
 private val gold=0xffffc257.toInt()
 private val muted=0xffadb7c4.toInt()
@@ -109,7 +109,7 @@ class MainActivity:Activity() {
         if(opening) return
         if(!Settings.canDrawOverlays(this)) {
             AlertDialog.Builder(this).setTitle("Show GamePulse over games?")
-                .setMessage("Select GamePulse in Display over other apps and allow access. Return here to continue. Pull the lime edge inward to open. It stays active until stopped.")
+                .setMessage("Select GamePulse in Display over other apps and allow access. Return here to continue. Pull the red edge inward to open. It stays active until stopped.")
                 .setPositiveButton("Open settings") { _,_ ->
                     pending=pkg
                     awaiting=true
@@ -166,7 +166,7 @@ class MainActivity:Activity() {
         bar.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
         indicator=badge("",11f,muted)
         bar.addView(indicator)
-        bar.addView(badge("V 04",11f,Color.WHITE))
+        bar.addView(badge("V 05",11f,Color.WHITE))
         board=Board()
         body.addView(board,-1,dp(116))
         val controls=row()
@@ -222,7 +222,7 @@ class MainActivity:Activity() {
                 }
             }
         }.start()
-        label("Tap to play with HUD  •  Hold to launch without it  •  Swipe the lime edge inward for tools")
+        label("Tap to play with HUD  •  Hold to launch without it  •  Swipe the red edge inward for tools")
         label("02    /    QUICK SETTINGS",12f,lime).letterSpacing=0.14f
         row().apply {
             key("Display") { open(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
@@ -246,7 +246,7 @@ class MainActivity:Activity() {
             key("Stop") { releaseAudio() }
         }
         label("Plays your selected clip locally. Does not replace a game's microphone.")
-        if(intent.getBooleanExtra("voice",false)) scroll.post { scroll.scrollTo(0,body.height) }
+        if(intent.getBooleanExtra("voice",false)) { pitch=intent.getFloatExtra("pitch",1f);scroll.post { scroll.scrollTo(0,body.height) } }
     }
     private fun releaseAudio() { player?.release(); player=null }
     override fun onActivityResult(code:Int,result:Int,data:Intent?) {

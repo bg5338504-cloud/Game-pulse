@@ -1,6 +1,9 @@
 package dev.gamepulse
 
 import android.app.*
+import android.webkit.*
+import android.annotation.SuppressLint
+import org.json.*
 import android.content.*
 import android.content.res.Configuration
 import android.graphics.*
@@ -51,10 +54,6 @@ class Hud:Service() {
     private val session=SystemClock.elapsedRealtime()
     private fun duration(ms:Long)="%02d:%02d".format(ms/60000,ms/1000%60)
     private fun elapsed()=saved+(started?.let {SystemClock.elapsedRealtime()-it}?:0L)
-    private var clock:TextView?=null
-    private var timer:TextView?=null
-    private var board:Meter?=null
-    private var detail:TextView?=null
     private var cpu:Int?=null
     private var gpu:Int?=null
     private var ram:Int?=null
@@ -77,9 +76,10 @@ class Hud:Service() {
     }
     private fun place() {
         val (w,h)=bounds()
+        params.alpha=if(opened) .45f+.0055f*pref("opacity") else 1f
         params.gravity=Gravity.TOP or (if(right)Gravity.RIGHT else Gravity.LEFT)
-        params.width=if(opened) maxOf(w/2,minOf(dp(338),w-dp(12))) else dp(24)
-        params.height=if(opened) h-dp(12) else dp(78)
+        params.width=if(opened) minOf(w-dp(12),((h-12)*732/560)) else dp(24)
+        params.height=if(opened) h-dp(12) else dp(50+pref("size")/2)
         params.x=if(opened)dp(6) else dp(3)
         params.y=if(opened)dp(6) else ((h-params.height)*position).toInt()
         if(root.isAttachedToWindow) wm.updateViewLayout(root,params)
@@ -88,9 +88,9 @@ class Hud:Service() {
         val edge=FrameLayout(windowContext)
         val line=View(this).apply {
             background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(green,0xff64eccc.toInt())).apply {cornerRadius=dp(6).toFloat();setStroke(dp(1),dark)}
+                intArrayOf(listOf(0xffff3b4a.toInt(),cyan,green)[pref("color")],listOf(0xffff7984.toInt(),cyan,green)[pref("color")])).apply {cornerRadius=dp(6).toFloat();setStroke(dp(1),dark)}
         }
-        edge.addView(line,FrameLayout.LayoutParams(dp(7),dp(66),Gravity.CENTER))
+        edge.addView(line,FrameLayout.LayoutParams(dp(8),dp(40+pref("size")/2),Gravity.CENTER))
         edge.contentDescription="Pull inward to show GamePulse. Drag vertically to move."
         var x=0f;var y=0f;var start=0f;var moving=false
         edge.setOnTouchListener { v,e ->
@@ -119,139 +119,204 @@ class Hud:Service() {
         }
         return edge
     }
-    private fun LinearLayout.row(height:Int)=LinearLayout(this@Hud).also {
-        it.gravity=Gravity.CENTER_VERTICAL
-        addView(it,-1,dp(height))
+    private var pill:TextView?=null
+    private var design=false
+    private fun removePill(){
+        pill?.let { runCatching{wm.removeView(it)} }
+        pill=null
     }
-    private fun LinearLayout.cell(s:String,size:Float=12f,weight:Float=1f,fg:Int=white,
-                                   bg:Int=tile,action:((TextView)->Unit)?=null):TextView {
-        val item=TextView(this@Hud).apply {
-            text=s; textSize=size;setTextColor(fg);gravity=Gravity.CENTER
+    private fun showPill(){
+        removePill()
+        if(!opened || !prefs.getBoolean("pill",true) || bounds().first-params.width<dp(155))return
+        val chip=TextView(windowContext).apply{
+            setTextColor(white)
             typeface=Typeface.DEFAULT_BOLD
-            background=shape(bg,10)
-            if(action!=null) setOnClickListener { action(this) }
+            textSize=10f
+            setPadding(dp(12),dp(5),dp(12),dp(5))
+            background=shape(0xee0e0e12.toInt(),24).apply {setStroke(dp(1),0xff2a2a33.toInt())}
         }
-        addView(item,LinearLayout.LayoutParams(0,-1,weight).apply {setMargins(dp(2),dp(2),dp(2),dp(2))})
-        return item
+        val lp=WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT).apply {
+                alpha=.78f
+                gravity=Gravity.TOP or if(this@Hud.right)Gravity.LEFT else Gravity.RIGHT
+                x=dp(12)
+                y=dp(15)
+            }
+        runCatching{wm.addView(chip,lp)}.onSuccess{pill=chip}
+        updatePill()
     }
+    private fun updatePill(){
+        val s=if(design)"<b>118</b> FPS　<b>34</b>°C　<b>24</b> ms" else
+            "<b>—</b> FPS　<b>${temp?:"—"}</b>°C　<b>—</b> ms"
+        pill?.text=android.text.Html.fromHtml(s.replace("<b>","<font color='#FF3B4A'>").replace("</b>","</font>"),0)
+    }
+    private var web:WebView?=null
+    private var ready=false
+    private var peak=0
+    private var voltage=0
+    private var deadline=0L
+    private var down=600000L
+    private val alarm=Handler(Looper.getMainLooper())
+    private val audio by lazy {getSystemService(AudioManager::class.java)!!}
+    private val games=mutableListOf<Pair<String,String>>()
+    private val html by lazy { assets.open("hub.html").bufferedReader().use { it.readText() } }
+    private fun pref(k:String)=prefs.getInt(k,when(k) {
+        "size"->50; "opacity"->100; "warn"->42; "anim"->1; else->0
+    })
+    private fun list():JSONArray {
+        val arr=JSONArray()
+        games.forEachIndexed { i,(title,pkg)->
+            arr.put(JSONObject().put("title",title).put("index",i)
+                .put("last",prefs.getLong("last$pkg",0L)).put("star",prefs.getBoolean("star$pkg",false)))
+        }
+        return arr
+    }
+    private fun state():JSONObject {
+        val now=SystemClock.elapsedRealtime()
+        val amp=getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        val watts=amp?.takeIf{it!=Int.MIN_VALUE && it!=0 && voltage>0}?.let{
+            kotlin.math.round(abs(it.toDouble())*voltage/1e8)/10
+        }
+        val brightness=Settings.System.getInt(contentResolver,Settings.System.SCREEN_BRIGHTNESS,-1)
+        val o=JSONObject().put("mode",mode.ordinal).put("profile",mode.title).put("interval",mode.interval/1000)
+            .put("ram",ram).put("temp",temp).put("battery",charge).put("thermal",thermal)
+            .put("hz",root.display?.refreshRate?.toInt()).put("cpu",cpu).put("gpu",gpu)
+            .put("rx",rx).put("peak",peak).put("watts",watts).put("right",right)
+            .put("watch",duration(elapsed())).put("time",duration(now-session))
+            .put("down",duration(if(deadline==0L)down else maxOf(0L,deadline-now+999)))
+            .put("count",counter).put("alerts",prefs.getBoolean("alerts",true))
+            .put("brightness",brightness.takeIf{it in 0..255}?.let{it*100/255})
+            .put("vol",audio.getStreamVolume(3)*100/maxOf(1,audio.getStreamMaxVolume(3)))
+        for(k in listOf("size","color","opacity","theme","anim","warn"))o.put(k,pref(k))
+        return o.put("pill",prefs.getBoolean("pill",true))
+    }
+    private fun sync(full:Boolean=false) {
+        updatePill()
+        if(ready && opened) web?.evaluateJavascript(if(full)"change(${state()},${list()})" else "update(${state()})",null)
+    }
+    private fun command(s:String) {
+        val now=SystemClock.elapsedRealtime()
+        val n=s.takeLastWhile{it.isDigit()}.toIntOrNull()?:0
+        when(s) {
+            "demo0","demo1"->{design=n==1;updatePill();return}
+            "pill"->{prefs.edit().putBoolean("pill",!prefs.getBoolean("pill",true)).apply();showPill()}
+            "hide" -> return render(false)
+            "stop" -> return stopSelf()
+            "home" -> return jump(Intent(this,MainActivity::class.java))
+            "voice0","voice2","voice3" -> return jump(Intent(this,MainActivity::class.java)
+                .putExtra("voice",true).putExtra("pitch",when(n){2->0.75f;3->1.35f;else->1f}))
+            "display"->return jump(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            "audio"->return jump(Intent(Settings.ACTION_SOUND_SETTINGS))
+            "dnd"->return jump(Intent("android.settings.ZEN_MODE_SETTINGS"))
+            "permissions"->return jump(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:$packageName")))
+            "privacy"->return note("Local only • No Internet or microphone access")
+            "volume"->audio.adjustStreamVolume(3,0,AudioManager.FLAG_SHOW_UI)
+            "watch"->if(started==null)started=now else {saved=elapsed();started=null}
+            "count"->counter++
+            "reset0"->{started=null;saved=0}
+            "reset1"->{alarm.removeCallbacksAndMessages(null);deadline=0;down=600000}
+            "reset2"->counter=0
+            "down"->{
+                alarm.removeCallbacksAndMessages(null)
+                if(deadline!=0L){down=maxOf(0L,deadline-now);deadline=0}
+                else {
+                    if(down==0L)down=600000
+                    deadline=now+down
+                    alarm.postDelayed({down=0;deadline=0;note("GamePulse countdown finished")},down)
+                }
+            }
+            "alerts"->prefs.edit().putBoolean("alerts",!prefs.getBoolean("alerts",true)).apply()
+            "side0","side1"->{right=n==1;prefs.edit().putBoolean("right",right).apply();return render(false)}
+            "mode0","mode1","mode2"->{mode=Profile.values()[n];prefs.edit().putString("profile",mode.name).apply()}
+            else -> {
+                val k=s.takeWhile { it.isLetter() }
+                when(k){
+                    "tab"->{tab=n.coerceIn(0,7);return}
+                    "game","star"->{
+                        val pkg=games.getOrNull(n)?.second?:return
+                        if(k=="star")prefs.edit().putBoolean("star$pkg",!prefs.getBoolean("star$pkg",false)).apply()
+                        else {
+                            prefs.edit().putLong("last$pkg",System.currentTimeMillis()).apply()
+                            return packageManager.getLaunchIntentForPackage(pkg)?.let{jump(it)}?:note("Unavailable")
+                        }
+                    }
+                    "size","opacity","color","anim","theme","warn"->{
+                        prefs.edit().putInt(k,n.coerceIn(0,100)).apply()
+                        if(k=="opacity")place()
+                    }
+                }
+            }
+        }
+        sync(true)
+    }
+    @SuppressLint("SetJavaScriptEnabled")
     private fun render(show:Boolean) {
-        cpu=null;gpu=null;lastBytes=-1L
-        val animate=show && !opened && mode==Profile.NORMAL
         opened=show
         generation++
         main.removeCallbacksAndMessages(null)
+        design=false
+        removePill()
         root.removeAllViews()
-        timer=null; clock=null; board=null; detail=null
-        root.background=null
+        ready=false
+        web?.destroy()
+        web=null
         place()
-        if(!show) {
-            root.addView(handle(),-1,-1)
-            return
+        if(!show){root.addView(handle(),-1,-1);return}
+        cpu=null;gpu=null;lastBytes=-1L
+        val view=runCatching{WebView(windowContext)}.getOrElse {
+            note("Android System WebView unavailable")
+            return render(false)
         }
-        val panel=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(9),dp(6),dp(9),dp(6))
-            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xfc172532.toInt(),0xfc0a1017.toInt())).apply {
-                cornerRadius=dp(20).toFloat()
-                setStroke(dp(1),0xff405162.toInt())
+        web=view
+        view.apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            settings.apply {
+                javaScriptEnabled=true
+                allowFileAccess=false
+                allowContentAccess=false
+                blockNetworkLoads=true
+                textZoom=100
             }
-        }
-        root.addView(panel,-1,-1)
-        if(animate) {
-            panel.translationX=params.width*(if(right)1f else -1f)
-            panel.animate().translationX(0f).setDuration(180).start()
-        }
-        val header=panel.row(38)
-        header.cell("◢  GAMEPULSE",15f,1.55f,green,0)
-        timer=header.cell("00:00",12f,1f,muted,0)
-        header.cell(if(right)"Hide  ›" else "‹  Hide",12f,.85f){render(false)}
-        val tabs=panel.row(37)
-        listOf("Monitor","Tools","Settings").forEachIndexed { i,title ->
-            tabs.cell(title,12f,1f,if(tab==i)dark else muted,if(tab==i)green else tile) {
-                tab=i;render(true)
-            }
-        }
-        val scroll=ScrollView(this)
-        val content=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
-        scroll.addView(content)
-        panel.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        when(tab) {
-            0 -> {
-                board=Meter().also {content.addView(it,-1,dp(94))}
-                detail=content.row(43).cell("",11f,1f,muted,0)
-                val modes=content.row(41)
-                Profile.values().forEach { profile ->
-                    modes.cell(profile.title,11f,1f,if(profile==mode)dark else white,
-                        if(profile==mode)cyan else tile) {
-                        mode=profile
-                        prefs.edit().putString("profile",mode.name).apply()
-                        render(true)
+            isVerticalScrollBarEnabled=false
+            isHorizontalScrollBarEnabled=false
+            webViewClient=object:WebViewClient(){
+                override fun shouldOverrideUrlLoading(v:WebView,r:WebResourceRequest):Boolean {
+                    val uri=r.url
+                    if(r.isForMainFrame && uri.scheme=="gp" && uri.host=="hub"){
+                        val cmd=uri.lastPathSegment.orEmpty()
+                        main.post{if(web===v)command(cmd)}
+                    }
+                    return true
+                }
+                override fun onPageFinished(v:WebView,url:String){
+                    if(web!==v)return
+                    ready=true
+                    v.evaluateJavascript("ready(${state()},${list()},$tab)",null)
+                    if(pref("anim")!=0 && mode==Profile.NORMAL) {
+                        v.translationX=params.width*(if(this@Hud.right)1f else -1f)
+                        v.animate().translationX(0f).setDuration(if(pref("anim")==2)105L else 180L).start()
                     }
                 }
-                content.row(31).cell(mode.detail,11f,1f,cyan,0)
-                content.row(48).cell("CPU & GPU show spare capacity where supported.\nGame FPS unavailable  •  Modes affect this HUD only.",11f,1f,muted,0)
-            }
-            1 -> {
-                val watch=content.row(48)
-                clock=watch.cell("",14f,1.7f,green) {
-                    if(started==null) started=SystemClock.elapsedRealtime()
-                    else {saved=elapsed();started=null}
-                    tickLabels()
-                }
-                watch.cell("Reset timer") {saved=0; started=null; tickLabels()}
-                val count=content.row(48)
-                val value=count.cell("Count   $counter   +",14f,1.7f,cyan) {it.text="Count   ${++counter}   +"}
-                count.cell("Clear count") { counter=0;value.text="Count   0   +" }
-                val audio=content.row(48)
-                audio.cell("Volume  −") {volume(-1)}
-                audio.cell("Volume  +") {volume(1)}
-                audio.cell("Voice FX  ↗") {
-                    jump(Intent(this,MainActivity::class.java).putExtra("voice",true))
-                }
-                val quick=content.row(48)
-                quick.cell("Display  ↗"){jump(Intent(Settings.ACTION_DISPLAY_SETTINGS))}
-                quick.cell("DND  ↗"){jump(Intent("android.settings.ZEN_MODE_SETTINGS"))}
-                quick.cell("Network  ↗"){jump(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))}
-            }
-            else -> {
-                val edgeRow=content.row(48)
-                edgeRow.cell("Left edge",12f,1f,if(!right)green else white){side(false)}
-                edgeRow.cell("Right edge",12f,1f,if(right)green else white){side(true)}
-                val system=content.row(48)
-                system.cell("System battery  ↗"){jump(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))}
-                system.cell("Audio  ↗"){jump(Intent(Settings.ACTION_SOUND_SETTINGS))}
-                content.row(48).cell("Center handle"){ position=.5f; prefs.edit().putFloat("position",position).apply();render(false) }
-                content.row(48).cell("Stop GamePulse HUD",13f,1f,red){stopSelf()}
-                content.row(48).cell("Drag the handle vertically to reposition.\nSwipe inward to open. Tap outside to hide.",11f,1f,muted,0)
             }
         }
+        root.addView(view,-1,-1)
+        showPill()
+        view.loadDataWithBaseURL("https://gamepulse.invalid/",html,"text/html","utf-8",null)
+        sample(generation)
         tick.run()
-        if(tab==0) sample(generation)
     }
-    private fun side(value:Boolean) {
-        right=value; prefs.edit().putBoolean("right",right).apply();render(false)
+    private val tick=object:Runnable{
+        override fun run(){
+            if(!opened)return
+            if(tab==2||tab==5)sync()
+            main.postDelayed(this,1000)
+        }
     }
     private fun jump(intent:Intent) {
         render(false)
         runCatching {startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
             .onFailure {note("Shortcut unavailable on this phone")}
-    }
-    private fun volume(direction:Int) {
-        runCatching {getSystemService(AudioManager::class.java)!!.adjustStreamVolume(
-            AudioManager.STREAM_MUSIC,direction,AudioManager.FLAG_SHOW_UI)}
-            .onFailure {note("Volume unavailable")}
-    }
-    private fun tickLabels() {
-        timer?.text=duration(SystemClock.elapsedRealtime()-session)
-        clock?.text=duration(elapsed())+if(started==null)"   Start" else "   Pause"
-    }
-    private val tick=object:Runnable {
-        override fun run() {
-            if(!opened) return
-            tickLabels()
-            main.postDelayed(this,1000)
-        }
     }
     private fun sample(token:Int) {
         if(token!=generation || !opened) return
@@ -268,54 +333,21 @@ class Hud:Service() {
         val bytes=android.net.TrafficStats.getTotalRxBytes()
         rx=if(lastBytes>=0 && bytes>=lastBytes && now>lastTime) (bytes-lastBytes)*1000/(now-lastTime)/1024 else null
         lastTime=now; lastBytes=bytes
-        val hz=root.display?.refreshRate?.toInt()
-        val severity=listOf("Normal","Light","Moderate","Severe","Critical","Emergency","Shutdown").getOrNull(thermal)
-        detail?.text="Battery  ${charge?:"—"}%    •    Thermal  ${severity?:"—"}\nDisplay  ${hz?:"—"} Hz    •    RX  ${rx?:"—"} KiB/s"
-        detail?.setTextColor(if(thermal>=3)red else if(thermal==2)gold else muted)
-        board?.invalidate()
+        voltage=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_VOLTAGE,0)?:0
+        if((temp?:0)>peak){
+            peak=temp?:0
+            if(peak>=pref("warn") && prefs.getBoolean("alerts",true))note("Battery temperature $peak°C")
+        }
+        sync()
         Handler(worker.looper).post {
             val a=capacity(this,true)
             val b=capacity(this,false)
             main.post {
                 if(token==generation && opened) {
                     cpu=a;gpu=b
-                    board?.invalidate()
+                    sync()
                     main.postDelayed({ sample(token) },mode.interval)
                 }
-            }
-        }
-    }
-    private inner class Meter:View(this@Hud) {
-        private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface=Typeface.DEFAULT_BOLD
-            textAlign=Paint.Align.CENTER
-            strokeCap=Paint.Cap.ROUND
-        }
-        override fun onDraw(c:Canvas) {
-            c.scale(density,density)
-            val cell=width/density/4
-            val radius=minOf(28f,cell*.38f)
-            for((i,n) in listOf(cpu,gpu,ram,temp).withIndex()) {
-                val x=(i+.5f)*cell
-                val state=when(i) {
-                    2->status(n,75,90)
-                    3->status(n,40,45)
-                    else->status(n,25,10,true)
-                }
-                val tint=listOf(muted,if(i<2)cyan else green,gold,red)[state]
-                val area=RectF(x-radius,39-radius,x+radius,39+radius)
-                paint.style=Paint.Style.STROKE
-                paint.strokeWidth=4f
-                paint.color=0xff344353.toInt()
-                c.drawArc(area,135f,270f,false,paint)
-                paint.color=tint
-                if(n!=null) c.drawArc(area,135f,270f*(n/(if(i==3)60f else 100f)).coerceIn(0f,1f),false,paint)
-                paint.style=Paint.Style.FILL
-                paint.textSize=14f
-                c.drawText(if(n==null)"N/A" else "$n"+if(i==3)"°C" else "%",x,44f,paint)
-                paint.textSize=10f
-                paint.color=white
-                c.drawText(listOf("CPU SPARE","GPU SPARE","RAM USED","BATTERY")[i],x,80f,paint)
             }
         }
     }
@@ -341,6 +373,12 @@ class Hud:Service() {
         position=prefs.getFloat("position",.42f)
         mode=Profile.values().firstOrNull {it.name==prefs.getString("profile",null)}?:Profile.NORMAL
         worker.start()
+        Handler(worker.looper).post {
+            val found=packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+                .filter{ it.activityInfo.applicationInfo.category==android.content.pm.ApplicationInfo.CATEGORY_GAME }
+                .distinctBy{it.activityInfo.packageName}.map{it.loadLabel(packageManager).toString() to it.activityInfo.packageName}
+            main.post { games.addAll(found);sync(true) }
+        }
         root=object:FrameLayout(windowContext) {
             override fun dispatchTouchEvent(event:MotionEvent):Boolean {
                 if(event.actionMasked==MotionEvent.ACTION_OUTSIDE && opened) {
@@ -363,6 +401,10 @@ class Hud:Service() {
         opened=false
         attached=false
         main.removeCallbacksAndMessages(null)
+        removePill()
+        alarm.removeCallbacksAndMessages(null)
+        if(::root.isInitialized)root.removeAllViews()
+        web?.destroy()
         if(worker.isAlive) worker.quitSafely()
         if(::root.isInitialized && root.isAttachedToWindow) wm.removeView(root)
         super.onDestroy()
