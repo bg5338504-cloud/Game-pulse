@@ -12,4 +12,23 @@ public class CheckTest {
  assert status(29,50,30,true)==3;
  System.out.println("8 thresholds passed");
  }
+ @org.junit.Test public void edgeGestures(){
+   org.junit.Assert.assertFalse(EngineKt.pull(0,0,false));
+   org.junit.Assert.assertFalse(EngineKt.pull(29,0,false));
+   org.junit.Assert.assertFalse(EngineKt.pull(32,80,false));
+   org.junit.Assert.assertFalse(EngineKt.pull(-55,0,false));
+   org.junit.Assert.assertTrue(EngineKt.pull(30,4,false));
+   org.junit.Assert.assertTrue(EngineKt.pull(-40,0,true));
+   org.junit.Assert.assertFalse(EngineKt.pull(50,0,true));
+ }
+ @org.junit.Test public void capacityThresholds(){
+   org.junit.Assert.assertEquals(3,status(9,25,10,true));
+   org.junit.Assert.assertEquals(2,status(10,25,10,true));
+   org.junit.Assert.assertEquals(1,status(25,25,10,true));
+ }
+ @org.junit.Test public void profiles(){
+   org.junit.Assert.assertEquals(1000,Profile.NORMAL.getInterval());
+   org.junit.Assert.assertEquals(2000,Profile.PERFORMANCE.getInterval());
+   org.junit.Assert.assertEquals(5000,Profile.SAVER.getInterval());
+ }
 }

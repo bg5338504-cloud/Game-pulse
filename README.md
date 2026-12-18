@@ -1,19 +1,17 @@
-# GamePulse 0.3
+# GamePulse 0.4
 
-A landscape Android 11+ game launcher written in Kotlin with native views.
+Native Kotlin launcher for Android 11+. The HUD starts collapsed. Launch a game from the library or choose Enable edge. Hold a game card to launch without starting the HUD. If prompted, allow Display over other apps and return. The foreground overlay remains active across apps until stopped.
 
-## Open the gaming panel
-Tap a game card or Open HUD. If prompted, select GamePulse in Display over other apps, grant permission and return. The launcher waits up to about three seconds for the overlay window to attach. Hold a game card to launch separately. Games started from other launchers require starting the HUD manually first.
+## Controls
+Pull the thin lime strip inward by at least 30 dp. A tap does nothing. Move it vertically to reposition. Tap Hide or outside the drawer to collapse. Outside touches can also reach the underlying app. The panel uses half the usable landscape width, with a minimum width for compact screens. Change sides in Settings. The top clock tracks HUD uptime.
 
-The panel opens expanded. Tap its header or Minimize to collapse, tap GP or swipe it right to reopen. Drag to reposition. Use Stop HUD when done. The panel stays over other apps until stopped. No accessibility service, microphone, internet or root is needed.
+- Monitor shows Android 16+ CPU and GPU headroom estimates when supported. Headroom is spare capacity, not per-game utilization. Low values turn red. N/A indicates unsupported or temporarily unavailable data. RAM estimates device memory use. Temperature is the battery reading. RX measures device-wide download traffic. Display Hz is not game FPS.
+- Performance samples about every 2 seconds with drawer animation off. Normal uses 1 second and animation. Battery Saver uses 5 seconds without animation. Sampling stops when collapsed or outside Monitor. Profiles do not control game FPS, resolution, processor clocks or Android power modes.
+- Tools includes stopwatch, counter and media volume. Shortcuts leave the game for Android settings or local audio clip pitch playback. No microphone injection.
+- Settings switches edges, recenters the strip, opens Android battery or sound settings and stops the service.
 
-## Verify on a phone
-1. Verify status and navigation bars do not cover controls. Check landscape rotation and display cutout.
-2. Deny permission once and check the option to continue without the HUD.
-3. Grant access. Check the panel over Home and a game, drag it, collapse and expand, test stopwatch and volume, stop and reopen.
-4. If visible on Home but missing in a specific game, that game or the OS may suppress overlays. Attachment does not guarantee visibility.
-5. Test gauges is simulated. In device mode the graph shows estimated system RAM usage over up to 60 samples. RX is device-wide download speed. The rings show battery temperature, charge and Android thermal severity. Thermal status depends on device reporting. No live game FPS, CPU or GPU provider is included.
-6. Voice FX adjusts local file playback only. DND, network, audio and display are system shortcuts.
+## Device checks
+Verify both edges, tapping, dragging, rotation, gesture navigation, tool state after collapse, and stopping from the launcher. Some games or OS features can hide overlays. Verify over Home before checking a specific game. No root, internet, usage access, accessibility or microphone permission is requested.
 
 ## Build
-Use JDK 17, Android SDK 35 and Gradle 8.9. Run gradle testDebugUnitTest assembleDebug. GitHub Actions builds may use a different debug certificate from locally signed APKs.
+Use JDK 17, SDK 35 and Gradle 8.9. Run gradle testDebugUnitTest assembleDebug. CI build keys may differ from local debug builds.
